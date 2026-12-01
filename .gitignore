@@ -7,8 +7,8 @@ lexicon.db-shm
 lexicon.db-wal
 
 # Transient batch/inbox files
-batches/current_batch.md
-inbox/response.json
+batches/*.md
+inbox/*.json
 inbox/archive/
 
 # Phase backups

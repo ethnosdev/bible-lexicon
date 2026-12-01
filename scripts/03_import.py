@@ -223,21 +223,25 @@ def run_import(
     archive_dir: Path = ARCHIVE_DIR,
     model_name: Optional[str] = None,
     force: bool = False,
+    batch_id: Optional[str] = None,
 ) -> tuple[int, int, int]:
-    """Archive, validate, and atomically import inbox/response.json into lexicon.db."""
+    """Archive, validate, and atomically import inbox JSON into lexicon.db."""
     if not inbox_file.exists():
         raise FileNotFoundError(f"Missing inbox file: {inbox_file}")
 
     conn = connect_db(db_path)
     now = datetime.now(timezone.utc).isoformat()
     try:
-        active_batches = [
-            r[0]
-            for r in conn.execute(
-                "SELECT DISTINCT batch_id FROM lemmas WHERE status = 'exported' AND batch_id IS NOT NULL ORDER BY batch_id"
-            ).fetchall()
-        ]
-        archive_batch_id = active_batches[0] if len(active_batches) == 1 else "unknown"
+        if batch_id:
+            archive_batch_id = batch_id
+        else:
+            active_batches = [
+                r[0]
+                for r in conn.execute(
+                    "SELECT DISTINCT batch_id FROM lemmas WHERE status = 'exported' AND batch_id IS NOT NULL ORDER BY batch_id"
+                ).fetchall()
+            ]
+            archive_batch_id = active_batches[0] if len(active_batches) == 1 else "unknown"
         archive_path = _archive_raw_response(inbox_file, archive_dir, archive_batch_id)
         print(f"[ARCHIVE] Saved raw payload -> {archive_path}")
 
@@ -283,6 +287,10 @@ def run_import(
             try:
                 if db_batch_id is None:
                     raise ValueError(f"lemma_id={lid} has batch_id=NULL; export the word before importing")
+                if batch_id is not None and db_batch_id != batch_id:
+                    raise ValueError(
+                        f"lemma_id={lid} belongs to batch_id={db_batch_id!r}, expected --batch-id {batch_id!r}"
+                    )
                 if prior_status == "verified" and not force:
                     raise ValueError(f"lemma_id={lid} ({db_lemma}) has status='verified'; pass --force to overwrite")
 
@@ -337,7 +345,7 @@ def run_import(
             except Exception as exc:
                 conn.execute(f"ROLLBACK TO SAVEPOINT {sp_name}")
                 conn.execute(f"RELEASE SAVEPOINT {sp_name}")
-                if prior_status == "exported":
+                if prior_status == "exported" and (batch_id is None or db_batch_id == batch_id):
                     conn.execute(
                         "UPDATE lemmas SET status = 'pending', updated_at = ? WHERE lemma_id = ?",
                         (now, lid),
@@ -345,9 +353,15 @@ def run_import(
                 print(f"[REJECTED] lemma_id={lid} ({db_lemma}): {exc}")
                 rejected += 1
 
-        omitted_rows = conn.execute(
-            "SELECT lemma_id, lemma FROM lemmas WHERE status = 'exported' ORDER BY lemma_id ASC"
-        ).fetchall()
+        if batch_id is not None:
+            omitted_rows = conn.execute(
+                "SELECT lemma_id, lemma FROM lemmas WHERE status = 'exported' AND batch_id = ? ORDER BY lemma_id ASC",
+                (batch_id,),
+            ).fetchall()
+        else:
+            omitted_rows = conn.execute(
+                "SELECT lemma_id, lemma FROM lemmas WHERE status = 'exported' ORDER BY lemma_id ASC"
+            ).fetchall()
         for omitted_id, omitted_lemma in omitted_rows:
             print(
                 f"[WARN] Active exported lemma_id={omitted_id} ({omitted_lemma}) omitted from response.json; kept in status='exported'."
@@ -369,6 +383,7 @@ def main() -> None:
     parser.add_argument("--archive-dir", type=Path, default=ARCHIVE_DIR, help="Raw response archive directory")
     parser.add_argument("--model", type=str, default=None, help="Optional LLM model identifier for provenance")
     parser.add_argument("--force", action="store_true", help="Allow overwriting status='verified' lemmas")
+    parser.add_argument("--batch-id", type=str, default=None, help="Scope import & omission check to one parallel batch_id")
     args = parser.parse_args()
 
     try:
@@ -378,6 +393,7 @@ def main() -> None:
             archive_dir=args.archive_dir,
             model_name=args.model,
             force=args.force,
+            batch_id=args.batch_id,
         )
     except Exception as exc:
         print(f"[ERROR] Import failed: {exc}", file=sys.stderr)

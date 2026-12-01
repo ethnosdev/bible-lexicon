@@ -185,31 +185,55 @@ def run_export(
     lemma_id: Optional[int] = None,
     tier: Optional[int] = None,
     force: bool = False,
+    new_batch: bool = False,
+    resume_batch_id: Optional[str] = None,
 ) -> tuple[Optional[str], int]:
-    """Export next pending batch (or resume active exported batch) to batch_file."""
+    """Export next pending batch (or resume an active exported batch) to batch_file."""
+    if new_batch and resume_batch_id:
+        raise RuntimeError("Cannot combine --new and --batch-id.")
+    if lemma_id is not None and resume_batch_id:
+        raise RuntimeError("Cannot combine --lemma-id and --batch-id.")
+
     conn = connect_db(db_path)
     now = datetime.now(timezone.utc).isoformat()
     try:
-        in_flight = conn.execute(
-            """
-            SELECT lemma_id, lang, lemma, orthographic_occurrences, priority_tier, batch_id
-            FROM lemmas
-            WHERE status = 'exported'
-            ORDER BY lemma_id ASC
-            """
-        ).fetchall()
+        in_flight: list[tuple] = []
+        if resume_batch_id:
+            in_flight = conn.execute(
+                """
+                SELECT lemma_id, lang, lemma, orthographic_occurrences, priority_tier, batch_id
+                FROM lemmas
+                WHERE status = 'exported' AND batch_id = ?
+                ORDER BY lemma_id ASC
+                """,
+                (resume_batch_id,),
+            ).fetchall()
+            if not in_flight:
+                raise RuntimeError(f"No exported lemmas found for batch_id={resume_batch_id!r}.")
+        elif not new_batch:
+            in_flight = conn.execute(
+                """
+                SELECT lemma_id, lang, lemma, orthographic_occurrences, priority_tier, batch_id
+                FROM lemmas
+                WHERE status = 'exported'
+                ORDER BY lemma_id ASC
+                """
+            ).fetchall()
 
         selected_packets: list[tuple[int, str, str, int, int, list[str], int]] = []
 
         if in_flight:
             if lemma_id is not None:
                 raise RuntimeError(
-                    "Another batch is currently in status='exported'. Import or resolve it before using --lemma-id."
+                    "Another batch is currently in status='exported'. Import it or pass --new before using --lemma-id."
                 )
-            active_batch_ids = {r[5] for r in in_flight if r[5]}
+            active_batch_ids = sorted({r[5] for r in in_flight if r[5]})
             if len(active_batch_ids) != 1:
-                raise RuntimeError(f"Expected exactly 1 active exported batch_id, found: {sorted(active_batch_ids)}")
-            batch_id = next(iter(active_batch_ids))
+                raise RuntimeError(
+                    f"Multiple active exported batches found ({active_batch_ids}). "
+                    "Pass --batch-id <ID> to resume one or --new to export another."
+                )
+            batch_id = active_batch_ids[0]
 
             for lid, lang, lemma, occ_cnt, ptier, _ in in_flight:
                 corpus = "nestle1904" if lang == "greek" else "wlc"
@@ -242,6 +266,10 @@ def run_export(
             if not row:
                 raise RuntimeError(f"Unknown lemma_id={lemma_id}")
             lid, lang, lemma, occ_cnt, ptier, status = row
+            if status == "exported":
+                raise RuntimeError(
+                    f"lemma_id={lemma_id} ({lemma}) is currently status='exported' in another active batch."
+                )
             if status == "verified" and not force:
                 raise RuntimeError(
                     f"lemma_id={lemma_id} ({lemma}) has status='verified'. Pass --force to re-export."
@@ -352,6 +380,8 @@ def main() -> None:
     parser.add_argument("--lemma-id", type=int, default=None, help="Re-export a specific lemma_id")
     parser.add_argument("--tier", type=int, choices=[1, 2, 3, 4], default=None, help="Restrict queue to a priority tier")
     parser.add_argument("--force", action="store_true", help="Allow --lemma-id export for status='verified'")
+    parser.add_argument("--new", action="store_true", help="Export a new batch even if other batches are active (parallel workers)")
+    parser.add_argument("--batch-id", type=str, default=None, help="Resume and rewrite a specific active exported batch_id")
     args = parser.parse_args()
 
     try:
@@ -363,6 +393,8 @@ def main() -> None:
             lemma_id=args.lemma_id,
             tier=args.tier,
             force=args.force,
+            new_batch=args.new,
+            resume_batch_id=args.batch_id,
         )
     except RuntimeError as exc:
         print(f"[ERROR] {exc}", file=sys.stderr)

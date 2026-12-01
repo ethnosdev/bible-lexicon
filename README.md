@@ -93,15 +93,17 @@ Check overall progress, homograph split counts, provenance breakdown, and active
 python3 scripts/04_status.py
 ```
 
-Export the next stratified batch (`--tier`, `--max-verses`, `--max-lemmas`, `--lemma-id`, `--force`):
+Export the next stratified batch (`--tier`, `--max-verses`, `--max-lemmas`, `--lemma-id`, `--force`, `--new`, `--batch-id`, `--out`):
 ```bash
 python3 scripts/02_export.py --tier 1
 ```
 
-Validate and import `inbox/response.json` (`--model` optional, `--force` to update `verified`):
+Validate and import `inbox/response.json` (`--inbox`, `--batch-id`, `--model` optional, `--force` to update `verified`):
 ```bash
 python3 scripts/03_import.py
 ```
+
+For continuing Tier 2 with single-worker or 2–4 parallel subagent slots, see [docs/notes/tier2_parallel_workflow.md](docs/notes/tier2_parallel_workflow.md).
 
 Run two-level verification (`--tier 0` for all, `--apply-flags` to update status, `--strict` to exit non-zero on flags):
 ```bash

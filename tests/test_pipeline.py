@@ -571,6 +571,71 @@ class TestPhase2APipeline(unittest.TestCase):
             yegar = [x for x in all_lemmas if x["lemma"] == "יְגַר"][0]
             self.assertEqual(yegar["samples"][0]["text"], "לָבָן 【יְגַר】 אֲמַר")
 
+    def test_parallel_multi_batch_export_resume_and_import(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            nestle_dir, wlc_dir, dodson_csv = _write_synthetic_sources(base)
+            db = base / "lexicon.db"
+            w1_md = base / "batches" / "w1.md"
+            w2_md = base / "batches" / "w2.md"
+            w2_resumed_md = base / "batches" / "w2_resumed.md"
+            w1_json = base / "inbox" / "w1.json"
+            archive_dir = base / "inbox" / "archive"
+            ingest_mod.run_ingest(db, nestle_dir, wlc_dir, dodson_csv)
+
+            # Export 2 parallel 1-lemma Tier 1 batches
+            b1, cnt1 = export_mod.run_export(db, w1_md, max_lemmas=1, tier=1, new_batch=True)
+            b2, cnt2 = export_mod.run_export(db, w2_md, max_lemmas=1, tier=1, new_batch=True)
+            self.assertEqual((cnt1, cnt2), (1, 1))
+            self.assertNotEqual(b1, b2)
+
+            conn = lc.connect_db(db)
+            b1_row = conn.execute("SELECT lemma_id, lang, lemma FROM lemmas WHERE batch_id = ?", (b1,)).fetchone()
+            b2_row = conn.execute("SELECT lemma_id, lang, lemma FROM lemmas WHERE batch_id = ?", (b2,)).fetchone()
+            b1_ref = conn.execute("SELECT ref FROM batch_samples WHERE batch_id = ?", (b1,)).fetchone()[0]
+            conn.close()
+            self.assertNotEqual(b1_row[0], b2_row[0])
+
+            # Ambiguous bare resume without --batch-id or --new must fail cleanly
+            with self.assertRaises(RuntimeError):
+                export_mod.run_export(db, w1_md, tier=1)
+
+            # Specific --batch-id resume works cleanly
+            res_b2, res_cnt2 = export_mod.run_export(db, w2_resumed_md, resume_batch_id=b2)
+            self.assertEqual((res_b2, res_cnt2), (b2, 1))
+            self.assertEqual(w2_resumed_md.read_text(encoding="utf-8"), w2_md.read_text(encoding="utf-8"))
+
+            # Cross-batch guard: passing b2's lemma under batch_id=b1 rejects b2's item without altering b2
+            w1_json.parent.mkdir(parents=True, exist_ok=True)
+            w1_json.write_text(json.dumps([
+                {
+                    "lemma_id": b2_row[0], "homograph_index": None, "lemma": b2_row[2], "lang": b2_row[1],
+                    "pos": "noun", "is_proper_noun": False, "transliteration": "test",
+                    "core_meaning_summary": "Test", "senses": [{"sense_id": "1a", "grammatical_frame": "Frame", "semantic_domain": "Being & Existence", "definition": "Def", "glosses": ["test"], "cited_refs": [b1_ref]}],
+                    "collocations_and_notes": "Notes", "confidence": "medium", "uncertainty_note": "Test",
+                }
+            ]), encoding="utf-8")
+            saved, rej, omit = import_mod.run_import(db, w1_json, archive_dir, batch_id=b1)
+            self.assertEqual((saved, rej, omit), (0, 1, 1))
+
+            # Importing b1 cleanly with --batch-id ignores b2's still-exported row
+            w1_json.write_text(json.dumps([
+                {
+                    "lemma_id": b1_row[0], "homograph_index": None, "lemma": b1_row[2], "lang": b1_row[1],
+                    "pos": "noun", "is_proper_noun": False, "transliteration": "test",
+                    "core_meaning_summary": "Test", "senses": [{"sense_id": "1a", "grammatical_frame": "Frame", "semantic_domain": "Being & Existence", "definition": "Def", "glosses": ["test"], "cited_refs": [b1_ref]}],
+                    "collocations_and_notes": "Notes", "confidence": "medium", "uncertainty_note": "Test",
+                }
+            ]), encoding="utf-8")
+            saved, rej, omit = import_mod.run_import(db, w1_json, archive_dir, batch_id=b1)
+            self.assertEqual((saved, rej, omit), (1, 0, 0))
+            self.assertFalse(w1_json.exists())
+
+            conn = lc.connect_db(db)
+            self.assertEqual(conn.execute("SELECT status FROM lemmas WHERE lemma_id = ?", (b1_row[0],)).fetchone()[0], "drafted")
+            self.assertEqual(conn.execute("SELECT status FROM lemmas WHERE lemma_id = ?", (b2_row[0],)).fetchone()[0], "exported")
+            conn.close()
+
 
 if __name__ == "__main__":
     unittest.main()

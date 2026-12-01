@@ -24,3 +24,4 @@ Documentation under `docs/` is organized by purpose using lowercase `snake_case.
 | [phase2a_clean_room_lexicon_upgrade.md](designs/phase2a_clean_room_lexicon_upgrade.md) | Design | Implemented (Tier 1 complete) | Zone A/B license isolation, flat `lexeme_id` homographs, round-robin sampling, atomic import, two-level QA, and pre-replace CC0 Audit Gate |
 | [phase2a_tier1_pilot_report.md](reports/phase2a_tier1_pilot_report.md) | Report | Complete | Plain-English Tier 1 pilot report (`696` lemmas / `753` lexemes, `44` homograph splits, `0` hard failures) |
 | [strongs_numbers.md](notes/strongs_numbers.md) | Note | Reference | Why Strong's numbers conflict with critical editions and clean-room `lexeme_id` design |
+| [tier2_parallel_workflow.md](notes/tier2_parallel_workflow.md) | Note | Active Runbook | Sequential and 2–4 worker parallel batching (`--new`, `--batch-id`) for Tier 2 continuation |
