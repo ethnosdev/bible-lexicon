@@ -46,14 +46,15 @@ scripts/
   ├── 03_import.py         -> Raw archival + per-lemma_id SAVEPOINT validation & import ($0)
   ├── 04_status.py         -> Progress, homograph splits, provenance & active batch age ($0)
   ├── 05_publish.py        -> Publishes CC0 JSON/JSONL (v2.0) after Pre-Replace Audit Gate ($0)
-  └── 06_verify.py         -> Two-level entry & orthographic-group QA + sole status flagger ($0)
+  ├── 06_verify.py         -> Two-level entry & orthographic-group QA + sole status flagger ($0)
+  └── 07_build_site.py     -> Builds pure CC0 JSON/JS bundles for the static site ($0)
 GEMINI.md                  -> Strict lexicographer rules & JSON schema (PROMPT_VERSION = "2.0")
 batches/                   -> Outgoing primary-text evidence packets (batches/current_batch.md)
 inbox/                     -> Incoming LLM JSON responses (inbox/response.json) & inbox/archive/
 exports/                   -> Published CC0 1.0 deliverables (lexicon.json, lexicon.jsonl) & QA reports
 tests/test_pipeline.py     -> Isolated zero-dependency unittest verification suite
 tools/diff_phase1_phase2a.py -> Phase 1 vs Phase 2A Tier 1 comparison utility
-site/                      -> Untouched Phase 1 static review UI snapshot (deferred from Phase 2A)
+site/                      -> Public project introduction, Q&A, and CC0 lexicon browser
 ```
 
 ### Priority Tiers & Verse-Budget Packing
@@ -110,6 +111,12 @@ python3 scripts/06_verify.py --tier 1 --apply-flags --strict
 Publish audited CC0 outputs (`exports/lexicon.json` and `exports/lexicon.jsonl`, optional `--verified-only`):
 ```bash
 python3 scripts/05_publish.py
+```
+
+Build the public static introduction & lexicon browser bundles and preview locally:
+```bash
+python3 scripts/07_build_site.py
+python3 -m http.server -d site 8000
 ```
 
 Run the automated test suite or compare Phase 1 vs. Phase 2A baselines:

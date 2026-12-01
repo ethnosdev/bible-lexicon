@@ -1,15 +1,17 @@
 window.__LEXICON_DATA__ = window.__LEXICON_DATA__ || {};
 window.__LEXICON_DATA__["overview"] = {
-  "generated_at": "2026-11-24T19:59:45.690036+00:00",
+  "schema_version": "2.0",
+  "license": "CC0-1.0",
+  "generated_at": "2026-12-01T19:42:54.288177+00:00",
   "corpus": {
     "total_tokens": 607255,
-    "total_lemmas": 14042,
+    "total_lemmas": 14041,
     "by_language": [
       {
         "lang": "aramaic",
         "tokens": 7549,
         "books": 4,
-        "lemmas": 698
+        "lemmas": 697
       },
       {
         "lang": "greek",
@@ -25,26 +27,31 @@ window.__LEXICON_DATA__["overview"] = {
       }
     ]
   },
+  "progress": {
+    "completed_lemmas": 696,
+    "drafted_lexemes": 753,
+    "split_lemmas": 44,
+    "confidence_counts": {
+      "high": 699,
+      "medium": 35,
+      "low": 19
+    },
+    "not_high_confidence_count": 54,
+    "lang_drafted_counts": {
+      "hebrew": 310,
+      "greek": 443
+    }
+  },
   "tier_status": [
     {
       "tier": 1,
       "status": "drafted",
-      "count": 689
-    },
-    {
-      "tier": 1,
-      "status": "needs_review",
-      "count": 7
-    },
-    {
-      "tier": 2,
-      "status": "exported",
-      "count": 4
+      "count": 696
     },
     {
       "tier": 2,
       "status": "pending",
-      "count": 3040
+      "count": 3044
     },
     {
       "tier": 3,
@@ -54,28 +61,7 @@ window.__LEXICON_DATA__["overview"] = {
     {
       "tier": 4,
       "status": "pending",
-      "count": 6672
+      "count": 6671
     }
-  ],
-  "verification": {
-    "generated_at": "2026-11-24T19:51:35.919402+00:00",
-    "tier": 1,
-    "total_checked": 696,
-    "passed_hard_checks": 689,
-    "clean_no_warnings": 650,
-    "flagged_hard_count": 7,
-    "marked_needs_review": 7,
-    "benchmark_status_counts": {
-      "aligned": 683,
-      "divergent": 13
-    },
-    "hard_flag_counts": {
-      "missing_major_verb_stems": 7
-    },
-    "warning_counts": {
-      "benchmark_gloss_divergent": 13,
-      "single_occ_marked_medium": 4,
-      "missing_minor_verb_stems": 26
-    }
-  }
+  ]
 };

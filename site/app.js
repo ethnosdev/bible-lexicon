@@ -1,8 +1,9 @@
 const state = {
   overview: null,
-  tier1: [],
-  tier1Filtered: [],
-  selectedT1Id: null,
+  entries: [],
+  entriesByLexemeId: new Map(),
+  entriesFiltered: [],
+  selectedLexemeId: null,
   preset: "all",
   allLemmas: null,
   allFiltered: [],
@@ -11,18 +12,10 @@ const state = {
   openRefs: new Set(),
 };
 
-const SAMPLE_THEOLOGY_IDS = new Set([
-  1820, // ἐπίσκοπος
-  1852, // ὑπερέχω
-  3959, // κατατομή
-  5756, // אָבַד
-  17560, // חֲרִישִׁי
-]);
-
-const SAMPLE_THEOLOGY_NORMALIZED = new Set(
+const SHOWCASE_WORDS = new Set(
   [
-    "ἐπίσκοπος", "κενόω", "ὑπερέχω", "πολίτευμα", "κατατομή",
-    "אָבַד", "חֲרִישִׁי", "קִיקָיוֹן", "נָחַם", "תְּשׁוּבָה",
+    "אֵת", "אֵל", "עָנָה", "חָלַל", "יוֹנָה", "הָיָה", "עָשָׂה",
+    "ἐπίσκοπος", "κενόω", "πολίτευμα", "κατατομή", "ἁρπαγμός",
   ].map(stripMarks)
 );
 
@@ -30,7 +23,8 @@ function stripMarks(str) {
   if (!str) return "";
   return str
     .normalize("NFD")
-    .replace(/[\u0300-\u036f\u0591-\u05c7]/g, "")
+    .replace(/[\u0300-\u036f\u0591-\u05c7\u02be\u02bf]/g, "")
+    .replace(/\u0259/g, "e")
     .toLowerCase();
 }
 
@@ -50,17 +44,15 @@ function langClass(lang) {
   return lang === "greek" ? "lang-greek" : "lang-hebrew";
 }
 
+function capitalize(str) {
+  if (!str) return "";
+  return str.charAt(0).toUpperCase() + str.slice(1);
+}
+
 function confBadgeClass(conf) {
   if (conf === "high") return "badge-good";
   if (conf === "medium") return "badge-warn";
   return "badge-bad";
-}
-
-function statusBadgeClass(status) {
-  if (status === "verified") return "badge-good";
-  if (status === "needs_review") return "badge-bad";
-  if (status === "drafted") return "badge-accent";
-  return "";
 }
 
 function loadScriptBundle(name) {
@@ -96,187 +88,233 @@ async function loadBundle(name) {
 }
 
 async function init() {
-  const [overview, tier1] = await Promise.all([
+  const [overview, entries] = await Promise.all([
     loadBundle("overview"),
-    loadBundle("tier1_entries"),
+    loadBundle("entries"),
   ]);
   state.overview = overview;
-  state.tier1 = tier1;
+  state.entries = entries;
+  state.entriesByLexemeId = new Map(entries.map(e => [e.lexeme_id, e]));
 
   renderOverview();
-  populatePosDropdown();
-  applyTier1Filters();
+  populateBrowseDropdowns();
+  applyBrowseFilters();
   wireEvents();
 }
 
 function renderOverview() {
   const ov = state.overview;
-  const ver = ov.verification || {};
-  const totalChecked = ver.total_checked || state.tier1.length;
-  const passedHard = ver.passed_hard_checks ?? state.tier1.length;
-  const cleanCount = ver.clean_no_warnings ?? 0;
-  const alignedCount = (ver.benchmark_status_counts || {}).aligned || 0;
+  const prog = ov.progress || {};
+  const corpus = ov.corpus || {};
+  const totalLemmas = corpus.total_lemmas || 0;
+  const completedLemmas = prog.completed_lemmas ?? 0;
+  const draftedLexemes = prog.drafted_lexemes ?? state.entries.length;
+  const splitLemmas = prog.split_lemmas ?? 0;
+  const conf = prog.confidence_counts || {};
+  const notHighCount = prog.not_high_confidence_count ?? ((conf.medium || 0) + (conf.low || 0));
+  const langDrafted = prog.lang_drafted_counts || {};
+  const pct = totalLemmas ? ((completedLemmas / totalLemmas) * 100).toFixed(1) : "0.0";
 
-  const metricsHtml = `
+  document.getElementById("tab-entries-count").textContent = draftedLexemes.toLocaleString();
+  document.getElementById("tab-corpus-count").textContent = totalLemmas.toLocaleString();
+
+  document.getElementById("preset-cnt-all").textContent = state.entries.length.toLocaleString();
+  document.getElementById("preset-cnt-nothigh").textContent = state.entries.filter(e => e.confidence !== "high").length.toLocaleString();
+  document.getElementById("preset-cnt-splits").textContent = state.entries.filter(e => e.is_homograph_split).length.toLocaleString();
+  document.getElementById("preset-cnt-proper").textContent = state.entries.filter(e => e.is_proper_noun).length.toLocaleString();
+
+  const langSub = Object.entries(langDrafted)
+    .map(([lg, cnt]) => `${cnt.toLocaleString()} ${capitalize(lg)}`)
+    .join(" + ") || "0 entries";
+
+  document.getElementById("hero-progress-text").innerHTML = `
+    So far, <strong>${draftedLexemes.toLocaleString()} dictionary entries</strong> covering
+    <strong>${completedLemmas.toLocaleString()} biblical words</strong> (${splitLemmas.toLocaleString()} split into distinct homographs) are ready to browse,
+    including <strong>${notHighCount.toLocaleString()}</strong> entries marked <em>medium</em> or <em>low</em> confidence.
+  `;
+
+  document.getElementById("overview-metrics").innerHTML = `
     <div class="stat-tile">
-      <div class="stat-label">Tier 1 Pilot Complete</div>
-      <div class="stat-value">${state.tier1.length.toLocaleString()}</div>
-      <div class="stat-sub">443 Greek (Philippians) + 253 Hebrew (Jonah)</div>
+      <div class="stat-label">Entries Generated</div>
+      <div class="stat-value">${draftedLexemes.toLocaleString()}</div>
+      <div class="stat-sub">${escapeHtml(langSub)}</div>
     </div>
     <div class="stat-tile">
-      <div class="stat-label">Hard Checks Passed</div>
-      <div class="stat-value">${passedHard} / ${totalChecked}</div>
-      <div class="stat-sub">${((passedHard / totalChecked) * 100).toFixed(1)}% valid citations, schema &amp; clean-room</div>
+      <div class="stat-label">Words Covered</div>
+      <div class="stat-value">${completedLemmas.toLocaleString()} / ${totalLemmas.toLocaleString()}</div>
+      <div class="stat-sub">${pct}% of biblical vocabulary (${splitLemmas.toLocaleString()} homograph splits)</div>
     </div>
     <div class="stat-tile">
-      <div class="stat-label">Benchmark Alignment</div>
-      <div class="stat-value">${alignedCount} / ${totalChecked}</div>
-      <div class="stat-sub">${((alignedCount / totalChecked) * 100).toFixed(1)}% aligned with Dodson / Macula</div>
+      <div class="stat-label">Not High Confidence</div>
+      <div class="stat-value">${notHighCount.toLocaleString()}</div>
+      <div class="stat-sub">${(conf.medium || 0).toLocaleString()} medium + ${(conf.low || 0).toLocaleString()} low (with notes)</div>
     </div>
     <div class="stat-tile">
       <div class="stat-label">Full Bible Corpus</div>
-      <div class="stat-value">${ov.corpus.total_lemmas.toLocaleString()}</div>
-      <div class="stat-sub">${ov.corpus.total_tokens.toLocaleString()} tokens across 3 languages</div>
+      <div class="stat-value">${totalLemmas.toLocaleString()}</div>
+      <div class="stat-sub">${(corpus.total_tokens || 0).toLocaleString()} primary-text occurrences</div>
     </div>
   `;
-  document.getElementById("overview-metrics").innerHTML = metricsHtml;
 
-  const hardFlags = ver.hard_flag_counts || {};
-  const warnings = ver.warning_counts || {};
-  document.getElementById("verification-summary-box").innerHTML = `
-    <p>
-      <strong>Fully clean (no warnings):</strong> ${cleanCount} / ${totalChecked} (${((cleanCount / totalChecked) * 100).toFixed(1)}%)<br/>
-      <strong>Auto-flagged <code>needs_review</code>:</strong> ${ver.marked_needs_review ?? 0}
-      (${Object.entries(hardFlags).map(([k, v]) => `${escapeHtml(k)}: ${v}`).join(", ") || "none"})<br/>
-      <strong>Advisory warnings:</strong>
-      ${Object.entries(warnings).map(([k, v]) => `<code>${escapeHtml(k)}</code> (${v})`).join(", ") || "none"}
-    </p>
-  `;
-
+  // Summarize progress per frequency tier cleanly (Generated vs Queued)
   const tierNames = {
     1: "Tier 1 — Pilot (Jonah + Philippians)",
-    2: "Tier 2 — Core Vocabulary (10+ occurrences)",
-    3: "Tier 3 — Medium Frequency (3–9 occurrences)",
-    4: "Tier 4 — Rare & Hapax (1–2 occurrences)",
+    2: "Tier 2 — Common Vocabulary (10+ occurrences)",
+    3: "Tier 3 — Mid-Frequency (3–9 occurrences)",
+    4: "Tier 4 — Rare Words (1–2 occurrences)",
   };
-  const rowsHtml = ov.tier_status.map(r => `
-    <tr>
-      <td>${escapeHtml(tierNames[r.tier] || `Tier ${r.tier}`)}</td>
-      <td><span class="badge ${statusBadgeClass(r.status)}">${escapeHtml(r.status)}</span></td>
-      <td><strong>${r.count.toLocaleString()}</strong></td>
-    </tr>
-  `).join("");
+  const tierMap = new Map();
+  for (const r of ov.tier_status || []) {
+    if (!tierMap.has(r.tier)) tierMap.set(r.tier, { generated: 0, queued: 0 });
+    const bucket = tierMap.get(r.tier);
+    if (r.status === "drafted" || r.status === "needs_review" || r.status === "verified") {
+      bucket.generated += r.count;
+    } else {
+      bucket.queued += r.count;
+    }
+  }
+  const rowsHtml = [...tierMap.entries()].sort((a, b) => a[0] - b[0]).map(([tier, b]) => {
+    const tot = b.generated + b.queued;
+    const tp = tot ? Math.round((b.generated / tot) * 100) : 0;
+    const badge = b.queued === 0 && tot > 0
+      ? '<span class="badge badge-good">Complete</span>'
+      : b.generated > 0
+        ? '<span class="badge badge-accent">In Progress</span>'
+        : '<span class="badge">Queued</span>';
+    return `
+      <tr>
+        <td>${escapeHtml(tierNames[tier] || `Tier ${tier}`)}</td>
+        <td>${badge}</td>
+        <td><strong>${b.generated.toLocaleString()}</strong> / ${tot.toLocaleString()} (${tp}%)</td>
+      </tr>
+    `;
+  }).join("");
+
   document.getElementById("tier-table-wrap").innerHTML = `
     <table>
-      <thead><tr><th>Priority Tier</th><th>Status</th><th>Lemmas</th></tr></thead>
+      <thead><tr><th>Priority Tier</th><th>Progress</th><th>Words Completed</th></tr></thead>
       <tbody>${rowsHtml}</tbody>
     </table>
   `;
 }
 
-function populatePosDropdown() {
-  const posSet = [...new Set(state.tier1.map(e => e.pos).filter(Boolean))].sort();
-  const sel = document.getElementById("t1-pos");
-  for (const pos of posSet) {
+function populateBrowseDropdowns() {
+  const langCounts = new Map();
+  const posCounts = new Map();
+  const domCounts = new Map();
+
+  for (const e of state.entries) {
+    langCounts.set(e.lang, (langCounts.get(e.lang) || 0) + 1);
+    if (e.pos) posCounts.set(e.pos, (posCounts.get(e.pos) || 0) + 1);
+    for (const s of e.senses || []) {
+      if (s.semantic_domain) domCounts.set(s.semantic_domain, (domCounts.get(s.semantic_domain) || 0) + 1);
+    }
+  }
+
+  const langSel = document.getElementById("b-lang");
+  for (const [lg, cnt] of [...langCounts.entries()].sort()) {
+    const opt = document.createElement("option");
+    opt.value = lg;
+    opt.textContent = `${capitalize(lg)} (${cnt.toLocaleString()})`;
+    langSel.appendChild(opt);
+  }
+
+  const posSel = document.getElementById("b-pos");
+  for (const [pos, cnt] of [...posCounts.entries()].sort()) {
     const opt = document.createElement("option");
     opt.value = pos;
-    opt.textContent = pos;
-    sel.appendChild(opt);
+    opt.textContent = `${pos} (${cnt.toLocaleString()})`;
+    posSel.appendChild(opt);
+  }
+
+  const domSel = document.getElementById("b-domain");
+  for (const [dom, cnt] of [...domCounts.entries()].sort()) {
+    const opt = document.createElement("option");
+    opt.value = dom;
+    opt.textContent = `${dom} (${cnt.toLocaleString()})`;
+    domSel.appendChild(opt);
   }
 }
 
-function applyPresetFilter(entry) {
+function matchesPreset(entry) {
   switch (state.preset) {
-    case "needs_review":
-      return entry.status === "needs_review";
-    case "divergent":
-      return entry.verification.benchmark_status === "divergent";
-    case "missing_stems":
-      return entry.verification.missing_stems && entry.verification.missing_stems.length > 0;
-    case "low_conf":
-      return entry.confidence === "low";
-    case "sample_theology":
-      return SAMPLE_THEOLOGY_IDS.has(entry.lemma_id) || SAMPLE_THEOLOGY_NORMALIZED.has(stripMarks(entry.lemma));
+    case "not_high_conf":
+      return entry.confidence !== "high";
+    case "splits":
+      return Boolean(entry.is_homograph_split);
+    case "proper":
+      return Boolean(entry.is_proper_noun);
+    case "showcase":
+      return SHOWCASE_WORDS.has(stripMarks(entry.lemma));
     default:
       return true;
   }
 }
 
-function applyTier1Filters() {
-  const q = stripMarks(document.getElementById("t1-search").value.trim());
-  const lang = document.getElementById("t1-lang").value;
-  const book = document.getElementById("t1-book").value;
-  const conf = document.getElementById("t1-conf").value;
-  const verif = document.getElementById("t1-verif").value;
-  const pos = document.getElementById("t1-pos").value;
+function applyBrowseFilters() {
+  const q = stripMarks(document.getElementById("b-search").value.trim());
+  const lang = document.getElementById("b-lang").value;
+  const pos = document.getElementById("b-pos").value;
+  const domain = document.getElementById("b-domain").value;
+  const conf = document.getElementById("b-conf").value;
 
-  state.tier1Filtered = state.tier1.filter(e => {
-    if (!applyPresetFilter(e)) return false;
+  state.entriesFiltered = state.entries.filter(e => {
+    if (!matchesPreset(e)) return false;
     if (lang && e.lang !== lang) return false;
-    if (book && !e.pilot_books.includes(book)) return false;
-    if (conf && e.confidence !== conf) return false;
     if (pos && e.pos !== pos) return false;
-
-    if (verif === "clean") {
-      if (!e.verification.passed || e.verification.warnings.length > 0) return false;
-    } else if (verif === "any_issue") {
-      if (e.verification.passed && e.verification.warnings.length === 0) return false;
-    } else if (verif === "needs_review") {
-      if (e.status !== "needs_review") return false;
-    } else if (verif === "divergent") {
-      if (e.verification.benchmark_status !== "divergent") return false;
-    }
+    if (domain && !(e.senses || []).some(s => s.semantic_domain === domain)) return false;
+    if (conf === "not_high" && e.confidence === "high") return false;
+    if (conf && conf !== "not_high" && e.confidence !== conf) return false;
 
     if (q) {
       const hay = stripMarks([
+        e.lexeme_id,
         String(e.lemma_id),
         e.lemma,
+        e.display_lemma,
         e.transliteration,
         e.core_meaning_summary,
-        ...e.senses.flatMap(s => [s.definition, ...(s.glosses || [])]),
+        ...(e.senses || []).flatMap(s => [s.definition, ...(s.glosses || []), s.semantic_domain || ""]),
       ].join(" "));
       if (!hay.includes(q)) return false;
     }
     return true;
   });
 
-  document.getElementById("t1-count-label").textContent =
-    `Showing ${state.tier1Filtered.length} of ${state.tier1.length} Tier 1 entries`;
+  document.getElementById("b-count-label").textContent =
+    `Showing ${state.entriesFiltered.length.toLocaleString()} of ${state.entries.length.toLocaleString()} generated entries`;
 
-  if (!state.tier1Filtered.some(e => e.lemma_id === state.selectedT1Id)) {
-    state.selectedT1Id = state.tier1Filtered[0]?.lemma_id ?? null;
+  if (!state.entriesFiltered.some(e => e.lexeme_id === state.selectedLexemeId)) {
+    state.selectedLexemeId = state.entriesFiltered[0]?.lexeme_id ?? null;
     state.openRefs.clear();
   }
-  renderTier1List();
-  renderTier1Detail();
+  renderBrowseList();
+  renderBrowseDetail();
 }
 
-function renderTier1List() {
-  const listEl = document.getElementById("t1-list");
-  if (state.tier1Filtered.length === 0) {
+function renderBrowseList() {
+  const listEl = document.getElementById("b-list");
+  if (state.entriesFiltered.length === 0) {
     listEl.innerHTML = '<div class="empty-state">No entries match your filters.</div>';
     return;
   }
 
-  listEl.innerHTML = state.tier1Filtered.map(e => {
-    const active = e.lemma_id === state.selectedT1Id ? "active" : "";
-    const hasWarn = !e.verification.passed || e.verification.warnings.length > 0;
-    const statusDot = e.status === "needs_review"
-      ? '<span class="badge badge-bad">needs_review</span>'
-      : hasWarn
-        ? '<span class="badge badge-warn">note</span>'
-        : "";
+  listEl.innerHTML = state.entriesFiltered.map(e => {
+    const active = e.lexeme_id === state.selectedLexemeId ? "active" : "";
+    const splitBadge = e.is_homograph_split ? '<span class="badge badge-accent">split</span>' : "";
+    const properBadge = e.is_proper_noun ? '<span class="badge">proper</span>' : "";
     return `
-      <div class="lemma-item ${active}" data-id="${e.lemma_id}">
+      <div class="lemma-item ${active}" data-lexeme-id="${escapeHtml(e.lexeme_id)}">
         <div class="lemma-item-top">
-          <span class="lemma-word ${langClass(e.lang)}">${escapeHtml(e.lemma)}</span>
+          <span class="lemma-word ${langClass(e.lang)}">${escapeHtml(e.display_lemma)}</span>
           <span class="badge-row">
-            ${statusDot}
+            ${splitBadge}
+            ${properBadge}
             <span class="badge ${confBadgeClass(e.confidence)}">${escapeHtml(e.confidence)}</span>
           </span>
         </div>
         <div class="muted" style="font-size:0.78rem;">
-          ${escapeHtml(e.transliteration)} · ${escapeHtml(e.pos || "—")} · ${e.total_count}× · ${escapeHtml(e.pilot_books.join("/"))}
+          ${escapeHtml(e.transliteration)} · ${escapeHtml(e.pos || "—")} · ${e.orthographic_occurrences.toLocaleString()}× · ${escapeHtml(capitalize(e.lang))}
         </div>
         <div class="lemma-summary-preview">${escapeHtml(e.core_meaning_summary)}</div>
       </div>
@@ -284,25 +322,34 @@ function renderTier1List() {
   }).join("");
 }
 
-function renderTier1Detail() {
-  const detailEl = document.getElementById("t1-detail");
-  const entry = state.tier1Filtered.find(e => e.lemma_id === state.selectedT1Id);
+function renderBrowseDetail() {
+  const detailEl = document.getElementById("b-detail");
+  const entry = state.entriesFiltered.find(e => e.lexeme_id === state.selectedLexemeId);
   if (!entry) {
-    detailEl.innerHTML = '<div class="empty-state">Select a lemma to inspect its full lexical entry.</div>';
+    detailEl.innerHTML = '<div class="empty-state">Select a word from the list to read its senses and Bible verse examples.</div>';
     return;
   }
 
   const isRtl = entry.lang !== "greek";
-  const ver = entry.verification;
-  const bScore = ver.benchmark_score !== null && ver.benchmark_score !== undefined
-    ? `${Math.round(ver.benchmark_score * 100)}% token overlap`
-    : "N/A";
+  const siblingsHtml = entry.siblings && entry.siblings.length > 1 ? `
+    <div class="sibling-bar">
+      <span class="muted" style="font-size:0.8rem;">Shared spelling (${entry.siblings.length} homographs):</span>
+      ${entry.siblings.map(sib => {
+        const isCurrent = sib.lexeme_id === entry.lexeme_id;
+        return `<button class="sibling-btn ${isCurrent ? "active" : ""}" data-jump-lexeme="${escapeHtml(sib.lexeme_id)}">${escapeHtml(sib.display_lemma)} <span class="muted">(${escapeHtml(sib.pos)})</span></button>`;
+      }).join("")}
+    </div>
+  ` : "";
 
-  const sensesHtml = entry.senses.map((s, idx) => {
+  const occText = entry.is_homograph_split
+    ? `${entry.orthographic_occurrences.toLocaleString()}× spelling occ. (split across ${entry.homograph_count} words)`
+    : `${entry.orthographic_occurrences.toLocaleString()}× occurrences`;
+
+  const sensesHtml = (entry.senses || []).map((s, idx) => {
     const refs = s.cited_refs || [];
-    const openInSense = refs.filter(r => state.expandAllVerses || state.openRefs.has(`${entry.lemma_id}:${idx}:${r}`));
+    const openInSense = refs.filter(r => state.expandAllVerses || state.openRefs.has(`${entry.lexeme_id}:${idx}:${r}`));
     const refsHtml = refs.map(ref => {
-      const key = `${entry.lemma_id}:${idx}:${ref}`;
+      const key = `${entry.lexeme_id}:${idx}:${ref}`;
       const isOpen = state.expandAllVerses || state.openRefs.has(key);
       return `<button class="ref-btn ${isOpen ? "open" : ""}" data-ref-key="${escapeHtml(key)}">${escapeHtml(ref)}</button>`;
     }).join("");
@@ -312,7 +359,7 @@ function renderTier1Detail() {
         ${openInSense.map(ref => `
           <div class="verse-box">
             <div class="verse-ref-label">${escapeHtml(ref)}</div>
-            <div class="verse-text ${isRtl ? "rtl" : "ltr-greek"}">${formatVerseSentence(entry.verses[ref] || "(Verse text not found)")}</div>
+            <div class="verse-text ${isRtl ? "rtl" : "ltr-greek"}">${formatVerseSentence(entry.verses[ref] || "(Verse text unavailable)")}</div>
           </div>
         `).join("")}
       </div>
@@ -329,7 +376,7 @@ function renderTier1Detail() {
           ${(s.glosses || []).map(g => `<span class="gloss-pill">${escapeHtml(g)}</span>`).join("")}
         </div>
         <div class="refs-bar">
-          <span class="muted" style="font-size:0.78rem;">Cited refs (click to view verse):</span>
+          <span class="muted" style="font-size:0.78rem;">Cited Bible verses (click to expand):</span>
           ${refsHtml}
         </div>
         ${versesHtml}
@@ -337,11 +384,11 @@ function renderTier1Detail() {
     `;
   }).join("");
 
-  const citedSet = new Set(entry.senses.flatMap(s => s.cited_refs || []));
-  const extraRefs = Object.keys(entry.verses).filter(r => !citedSet.has(r));
+  const citedSet = new Set((entry.senses || []).flatMap(s => s.cited_refs || []));
+  const extraRefs = Object.keys(entry.verses || {}).filter(r => !citedSet.has(r));
   const extraHtml = extraRefs.length ? `
     <div class="section-block">
-      <h3>Additional Sampled Occurrences (${extraRefs.length})</h3>
+      <h3>Additional Corpus Examples (${extraRefs.length})</h3>
       <div class="verse-drawer">
         ${extraRefs.map(ref => `
           <div class="verse-box">
@@ -353,40 +400,28 @@ function renderTier1Detail() {
     </div>
   ` : "";
 
-  const bRef = entry.benchmark_ref || {};
   detailEl.innerHTML = `
     <div class="entry-header">
       <div>
-        <div class="entry-headword ${langClass(entry.lang)}" ${isRtl ? 'dir="rtl"' : ""}>${escapeHtml(entry.lemma)}</div>
+        <div class="entry-headword ${langClass(entry.lang)}" ${isRtl ? 'dir="rtl"' : ""}>${escapeHtml(entry.display_lemma)}</div>
         <div class="entry-translit">${escapeHtml(entry.transliteration)}</div>
       </div>
       <div class="badge-row">
-        <span class="badge">#${entry.lemma_id}</span>
-        <span class="badge">${escapeHtml(entry.lang)}</span>
+        <span class="badge">ID ${escapeHtml(entry.lexeme_id)}</span>
+        <span class="badge">${escapeHtml(capitalize(entry.lang))}</span>
         <span class="badge">${escapeHtml(entry.pos || "—")}</span>
-        <span class="badge">${entry.total_count.toLocaleString()} occ.</span>
-        <span class="badge">${escapeHtml(entry.pilot_books.join(", "))}</span>
-        <span class="badge ${statusBadgeClass(entry.status)}">${escapeHtml(entry.status)}</span>
-        <span class="badge ${confBadgeClass(entry.confidence)}">confidence: ${escapeHtml(entry.confidence)}</span>
+        ${entry.is_proper_noun ? '<span class="badge badge-accent">Proper Name</span>' : ""}
+        <span class="badge">${escapeHtml(occText)}</span>
+        <span class="badge ${confBadgeClass(entry.confidence)}">Confidence: ${escapeHtml(entry.confidence)}</span>
       </div>
     </div>
+
+    ${siblingsHtml}
 
     <div class="section-block">
       <h3>Core Meaning Summary</h3>
       <div class="core-summary">${escapeHtml(entry.core_meaning_summary)}</div>
     </div>
-
-    <div class="section-block">
-      <h3>Empirical Senses (${entry.senses.length})</h3>
-      ${sensesHtml}
-    </div>
-
-    ${entry.collocations_and_notes ? `
-      <div class="section-block">
-        <h3>Collocations &amp; Grammatical Notes</h3>
-        <p style="margin:0;">${escapeHtml(entry.collocations_and_notes)}</p>
-      </div>
-    ` : ""}
 
     ${entry.uncertainty_note ? `
       <div class="section-block">
@@ -395,40 +430,38 @@ function renderTier1Detail() {
       </div>
     ` : ""}
 
-    ${extraHtml}
-
     <div class="section-block">
-      <h3>Automated Verification &amp; Reference Benchmark</h3>
-      <div class="verif-panel">
-        <div class="badge-row">
-          <span class="badge ${ver.passed ? "badge-good" : "badge-bad"}">
-            ${ver.passed ? "Hard Checks Passed" : "Flagged for Review"}
-          </span>
-          <span class="badge ${ver.benchmark_status === "aligned" ? "badge-good" : "badge-warn"}">
-            Benchmark: ${escapeHtml(ver.benchmark_status)} (${bScore})
-          </span>
-          ${ver.flags.map(f => `<span class="badge badge-bad">${escapeHtml(f)}</span>`).join("")}
-          ${ver.warnings.map(w => `<span class="badge badge-warn">${escapeHtml(w)}</span>`).join("")}
-        </div>
-        <div class="bench-drawer">
-          <button class="btn btn-sm" id="toggle-bench-btn">Show Reference Benchmark (${escapeHtml(bRef.license || "ref")})</button>
-          <div id="bench-content" class="bench-box" style="display:none;">
-            <div><strong>Source:</strong> ${escapeHtml(bRef.source || "—")}</div>
-            <div><strong>Benchmark glosses:</strong> ${escapeHtml((bRef.glosses || []).join("; ") || "None")}</div>
-            ${bRef.detail ? `<div style="margin-top:0.25rem;"><strong>Extended note:</strong> ${escapeHtml(bRef.detail)}</div>` : ""}
-            <div class="muted" style="margin-top:0.35rem; font-size:0.78rem;">
-              Strictly isolated from the AI during drafting and excluded from CC0 exports. Provided here only for expert verification.
-            </div>
-          </div>
-        </div>
-      </div>
+      <h3>Meanings Observed in Context (${entry.senses.length})</h3>
+      ${sensesHtml}
     </div>
+
+    ${entry.collocations_and_notes ? `
+      <div class="section-block">
+        <h3>Grammar &amp; Usage Notes</h3>
+        <p style="margin:0;">${escapeHtml(entry.collocations_and_notes)}</p>
+      </div>
+    ` : ""}
+
+    ${extraHtml}
   `;
 }
 
 async function ensureAllLemmasLoaded() {
   if (state.allLemmas) return;
   state.allLemmas = await loadBundle("all_lemmas");
+
+  const langCounts = new Map();
+  for (const item of state.allLemmas) {
+    langCounts.set(item.lang, (langCounts.get(item.lang) || 0) + 1);
+  }
+  const langSel = document.getElementById("all-lang");
+  for (const [lg, cnt] of [...langCounts.entries()].sort()) {
+    const opt = document.createElement("option");
+    opt.value = lg;
+    opt.textContent = `${capitalize(lg)} (${cnt.toLocaleString()})`;
+    langSel.appendChild(opt);
+  }
+
   applyAllLemmasFilter();
 }
 
@@ -437,21 +470,27 @@ function applyAllLemmasFilter() {
   const q = stripMarks(document.getElementById("all-search").value.trim());
   const lang = document.getElementById("all-lang").value;
   const tier = document.getElementById("all-tier").value;
-  const status = document.getElementById("all-status").value;
+  const progState = document.getElementById("all-state").value;
 
   state.allFiltered = state.allLemmas.filter(item => {
     if (lang && item.lang !== lang) return false;
     if (tier && String(item.tier) !== tier) return false;
-    if (status && item.status !== status) return false;
+    if (progState && item.state !== progState) return false;
     if (q) {
-      const hay = stripMarks([String(item.id), item.lemma, item.tr || "", item.sum || ""].join(" "));
+      const hay = stripMarks([
+        String(item.id),
+        ...(item.lexeme_ids || []),
+        item.lemma,
+        item.tr || "",
+        item.sum || "",
+      ].join(" "));
       if (!hay.includes(q)) return false;
     }
     return true;
   });
 
   document.getElementById("all-count-label").textContent =
-    `${state.allFiltered.length.toLocaleString()} matching lemmas (of ${state.allLemmas.length.toLocaleString()})`;
+    `${state.allFiltered.length.toLocaleString()} matching words (of ${state.allLemmas.length.toLocaleString()})`;
 
   if (!state.allFiltered.slice(0, 150).some(x => x.id === state.selectedAllId)) {
     state.selectedAllId = state.allFiltered[0]?.id ?? null;
@@ -464,7 +503,7 @@ function renderAllList() {
   const listEl = document.getElementById("all-list");
   const slice = state.allFiltered.slice(0, 150);
   if (slice.length === 0) {
-    listEl.innerHTML = '<div class="empty-state">No lemmas match your query.</div>';
+    listEl.innerHTML = '<div class="empty-state">No words match your search.</div>';
     return;
   }
   listEl.innerHTML = slice.map(item => `
@@ -472,12 +511,12 @@ function renderAllList() {
       <div class="lemma-item-top">
         <span class="lemma-word ${langClass(item.lang)}">${escapeHtml(item.lemma)}</span>
         <span class="badge-row">
-          <span class="badge">T${item.tier}</span>
-          <span class="badge ${statusBadgeClass(item.status)}">${escapeHtml(item.status)}</span>
+          <span class="badge">Tier ${item.tier}</span>
+          <span class="badge ${item.state === "generated" ? "badge-accent" : ""}">${item.state === "generated" ? "Generated" : "Queued"}</span>
         </span>
       </div>
       <div class="muted" style="font-size:0.78rem;">
-        #${item.id} · ${escapeHtml(item.lang)} · ${escapeHtml(item.pos || "—")} · ${item.cnt.toLocaleString()}×
+        #${item.id} · ${escapeHtml(capitalize(item.lang))} · ${escapeHtml(item.pos || "pending")} · ${item.cnt.toLocaleString()}×
       </div>
       ${item.sum ? `<div class="lemma-summary-preview">${escapeHtml(item.sum)}</div>` : ""}
     </div>
@@ -488,12 +527,12 @@ function renderAllDetail() {
   const el = document.getElementById("all-detail");
   const item = state.allFiltered.find(x => x.id === state.selectedAllId);
   if (!item) {
-    el.innerHTML = '<div class="empty-state">Select a lemma to inspect its dataset record.</div>';
+    el.innerHTML = '<div class="empty-state">Select any word to view its Bible frequency and occurrences.</div>';
     return;
   }
 
   const isRtl = item.lang !== "greek";
-  const t1Entry = state.tier1.find(e => e.lemma_id === item.id);
+  const linked = (item.lexeme_ids || []).map(id => state.entriesByLexemeId.get(id)).filter(Boolean);
   const samples = item.samples || [];
 
   el.innerHTML = `
@@ -503,26 +542,32 @@ function renderAllDetail() {
         ${item.tr ? `<div class="entry-translit">${escapeHtml(item.tr)}</div>` : ""}
       </div>
       <div class="badge-row">
-        <span class="badge">#${item.id}</span>
-        <span class="badge">${escapeHtml(item.lang)}</span>
-        <span class="badge">${escapeHtml(item.pos || "—")}</span>
+        <span class="badge">Lemma #${item.id}</span>
+        <span class="badge">${escapeHtml(capitalize(item.lang))}</span>
+        ${item.pos ? `<span class="badge">${escapeHtml(item.pos)}</span>` : ""}
         <span class="badge">${item.cnt.toLocaleString()} occurrences</span>
         <span class="badge">Tier ${item.tier}</span>
-        <span class="badge ${statusBadgeClass(item.status)}">${escapeHtml(item.status)}</span>
+        <span class="badge ${item.state === "generated" ? "badge-accent" : ""}">${item.state === "generated" ? "Generated" : "Queued"}</span>
       </div>
     </div>
-    ${t1Entry ? `
+    ${linked.length ? `
       <div class="section-block">
-        <h3>Tier 1 Drafted Summary</h3>
-        <div class="core-summary">${escapeHtml(t1Entry.core_meaning_summary)}</div>
-        <div style="margin-top:0.85rem;">
-          <button class="btn btn-primary" data-open-t1="${item.id}">Open Full Tier 1 Entry &amp; All Cited Verses</button>
-        </div>
+        <h3>Generated Lexicon ${linked.length > 1 ? `Entries (${linked.length} Homographs)` : "Entry"}</h3>
+        ${linked.map(e => `
+          <div class="sense-card" style="margin-bottom:0.65rem;">
+            <div style="display:flex; justify-content:space-between; gap:0.5rem; align-items:center; flex-wrap:wrap; margin-bottom:0.35rem;">
+              <strong>${escapeHtml(e.display_lemma)} <span class="muted">(${escapeHtml(e.pos)})</span></strong>
+              <span class="badge ${confBadgeClass(e.confidence)}">Confidence: ${escapeHtml(e.confidence)}</span>
+            </div>
+            <p style="margin:0 0 0.65rem;">${escapeHtml(e.core_meaning_summary)}</p>
+            <button class="btn btn-primary btn-sm" data-open-lexeme="${escapeHtml(e.lexeme_id)}">Open ${escapeHtml(e.display_lemma)} Full Entry</button>
+          </div>
+        `).join("")}
       </div>
     ` : `
       <div class="section-block">
-        <h3>Queued for Empirical Analysis (Tier ${item.tier})</h3>
-        <p class="muted">This lemma has not been analyzed yet. Below are sample primary-text verses from the corpus:</p>
+        <h3>Queued for Empirical Drafting (Tier ${item.tier})</h3>
+        <p class="muted">This word has not been drafted yet. Below are sample primary-text verses showing how it appears in the Bible:</p>
         <div class="verse-drawer">
           ${samples.map(s => `
             <div class="verse-box">
@@ -545,7 +590,21 @@ function switchTab(tabName) {
 function setPreset(preset) {
   state.preset = preset;
   document.querySelectorAll(".preset-btn").forEach(b => b.classList.toggle("active", b.dataset.preset === preset));
-  applyTier1Filters();
+  applyBrowseFilters();
+}
+
+function resetBrowseFiltersAndSelect(lexemeId) {
+  state.preset = "all";
+  document.querySelectorAll(".preset-btn").forEach(b => b.classList.toggle("active", b.dataset.preset === "all"));
+  document.getElementById("b-search").value = "";
+  document.getElementById("b-lang").value = "";
+  document.getElementById("b-pos").value = "";
+  document.getElementById("b-domain").value = "";
+  document.getElementById("b-conf").value = "";
+  state.selectedLexemeId = lexemeId;
+  state.openRefs.clear();
+  applyBrowseFilters();
+  switchTab("browse");
 }
 
 function wireEvents() {
@@ -555,7 +614,12 @@ function wireEvents() {
 
   document.querySelectorAll("[data-jump-preset]").forEach(btn => {
     btn.addEventListener("click", () => {
-      switchTab("tier1");
+      document.getElementById("b-search").value = "";
+      document.getElementById("b-lang").value = "";
+      document.getElementById("b-pos").value = "";
+      document.getElementById("b-domain").value = "";
+      document.getElementById("b-conf").value = "";
+      switchTab("browse");
       setPreset(btn.dataset.jumpPreset);
     });
   });
@@ -564,43 +628,41 @@ function wireEvents() {
     btn.addEventListener("click", () => setPreset(btn.dataset.preset));
   });
 
-  ["t1-search", "t1-lang", "t1-book", "t1-conf", "t1-verif", "t1-pos"].forEach(id => {
-    document.getElementById(id).addEventListener("input", applyTier1Filters);
-    document.getElementById(id).addEventListener("change", applyTier1Filters);
+  ["b-search", "b-lang", "b-pos", "b-domain", "b-conf"].forEach(id => {
+    document.getElementById(id).addEventListener("input", applyBrowseFilters);
+    document.getElementById(id).addEventListener("change", applyBrowseFilters);
   });
 
   document.getElementById("toggle-expand-verses").addEventListener("change", (ev) => {
     state.expandAllVerses = ev.target.checked;
-    renderTier1Detail();
+    renderBrowseDetail();
   });
 
-  document.getElementById("t1-list").addEventListener("click", (ev) => {
-    const item = ev.target.closest("[data-id]");
+  document.getElementById("b-list").addEventListener("click", (ev) => {
+    const item = ev.target.closest("[data-lexeme-id]");
     if (!item) return;
-    state.selectedT1Id = Number(item.dataset.id);
+    state.selectedLexemeId = item.dataset.lexemeId;
     state.openRefs.clear();
-    renderTier1List();
-    renderTier1Detail();
+    renderBrowseList();
+    renderBrowseDetail();
   });
 
-  document.getElementById("t1-detail").addEventListener("click", (ev) => {
+  document.getElementById("b-detail").addEventListener("click", (ev) => {
     const refBtn = ev.target.closest("[data-ref-key]");
     if (refBtn) {
       const key = refBtn.dataset.refKey;
       if (state.openRefs.has(key)) state.openRefs.delete(key);
       else state.openRefs.add(key);
-      renderTier1Detail();
+      renderBrowseDetail();
       return;
     }
-    if (ev.target.id === "toggle-bench-btn") {
-      const box = document.getElementById("bench-content");
-      const open = box.style.display === "none";
-      box.style.display = open ? "block" : "none";
-      ev.target.textContent = open ? "Hide Reference Benchmark" : "Show Reference Benchmark";
+    const sibBtn = ev.target.closest("[data-jump-lexeme]");
+    if (sibBtn) {
+      resetBrowseFiltersAndSelect(sibBtn.dataset.jumpLexeme);
     }
   });
 
-  ["all-search", "all-lang", "all-tier", "all-status"].forEach(id => {
+  ["all-search", "all-lang", "all-tier", "all-state"].forEach(id => {
     document.getElementById(id).addEventListener("input", applyAllLemmasFilter);
     document.getElementById(id).addEventListener("change", applyAllLemmasFilter);
   });
@@ -614,24 +676,14 @@ function wireEvents() {
   });
 
   document.getElementById("all-detail").addEventListener("click", (ev) => {
-    const btn = ev.target.closest("[data-open-t1]");
+    const btn = ev.target.closest("[data-open-lexeme]");
     if (!btn) return;
-    const lid = Number(btn.dataset.openT1);
-    setPreset("all");
-    document.getElementById("t1-search").value = "";
-    document.getElementById("t1-lang").value = "";
-    document.getElementById("t1-book").value = "";
-    document.getElementById("t1-conf").value = "";
-    document.getElementById("t1-verif").value = "";
-    document.getElementById("t1-pos").value = "";
-    state.selectedT1Id = lid;
-    applyTier1Filters();
-    switchTab("tier1");
+    resetBrowseFiltersAndSelect(btn.dataset.openLexeme);
   });
 }
 
 init().catch(err => {
   console.error(err);
   document.getElementById("overview-metrics").innerHTML =
-    `<div class="card">Failed to load site data. Serve <code>site/</code> over HTTP (e.g., <code>python3 -m http.server -d site 8000</code>).</div>`;
+    `<div class="card">Failed to load site data. Serve <code>site/</code> over HTTP (for example <code>python3 -m http.server -d site 8000</code>).</div>`;
 });

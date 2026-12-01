@@ -31,6 +31,7 @@ import_mod = _load_script("03_import.py", "import_mod")
 status_mod = _load_script("04_status.py", "status_mod")
 publish_mod = _load_script("05_publish.py", "publish_mod")
 verify_mod = _load_script("06_verify.py", "verify_mod")
+site_mod = _load_script("07_build_site.py", "site_mod")
 
 
 def _write_synthetic_sources(base: Path) -> tuple[Path, Path, Path]:
@@ -511,6 +512,64 @@ class TestPhase2APipeline(unittest.TestCase):
             # Also confirm Aramaic STEM_ALIASES work via word boundary
             self.assertTrue(verify_mod._stem_mentioned("haphel", "uses haphel causative frame"))
             self.assertFalse(verify_mod._stem_mentioned("peal", "appealing form"))
+
+    def test_build_site_bundles_cc0_clean(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            nestle_dir, wlc_dir, dodson_csv = _write_synthetic_sources(base)
+            db = base / "lexicon.db"
+            batch_md = base / "batches" / "current_batch.md"
+            inbox_json = base / "inbox" / "response.json"
+            archive_dir = base / "inbox" / "archive"
+            site_data_dir = base / "site" / "data"
+            ingest_mod.run_ingest(db, nestle_dir, wlc_dir, dodson_csv)
+
+            # Create stale legacy file to verify cleanup
+            site_data_dir.mkdir(parents=True, exist_ok=True)
+            (site_data_dir / "tier1_entries.json").write_text("{}", encoding="utf-8")
+
+            conn = lc.connect_db(db)
+            jonah_id = conn.execute("SELECT lemma_id FROM lemmas WHERE lang='hebrew' AND lemma='יוֹנָה'").fetchone()[0]
+            conn.close()
+
+            export_mod.run_export(db, batch_md, lemma_id=jonah_id)
+            inbox_json.parent.mkdir(parents=True, exist_ok=True)
+            inbox_json.write_text(json.dumps([
+                {
+                    "lemma_id": jonah_id, "homograph_index": 1, "lemma": "יוֹנָה", "lang": "hebrew",
+                    "pos": "noun", "is_proper_noun": False, "transliteration": "yônâ",
+                    "core_meaning_summary": "A dove", "senses": [{"sense_id": "1a", "grammatical_frame": "Noun", "semantic_domain": "Nature & Environment", "definition": "Dove", "glosses": ["dove"], "cited_refs": ["JON 1:1"]}],
+                    "collocations_and_notes": "Notes", "confidence": "medium", "uncertainty_note": "Uncertain single context",
+                },
+                {
+                    "lemma_id": jonah_id, "homograph_index": 2, "lemma": "יוֹנָה", "lang": "hebrew",
+                    "pos": "noun", "is_proper_noun": True, "transliteration": "yônâ",
+                    "core_meaning_summary": "Prophet Jonah", "senses": [{"sense_id": "2a", "grammatical_frame": "Proper noun", "semantic_domain": "Kinship & Social", "definition": "Jonah", "glosses": ["Jonah"], "cited_refs": ["JON 1:1"]}],
+                    "collocations_and_notes": "Subject", "confidence": "high", "uncertainty_note": None,
+                },
+            ]), encoding="utf-8")
+            import_mod.run_import(db, inbox_json, archive_dir)
+
+            overview = site_mod.build_site_data(db, site_data_dir)
+            self.assertFalse((site_data_dir / "tier1_entries.json").exists())
+            self.assertEqual(overview["progress"]["completed_lemmas"], 1)
+            self.assertEqual(overview["progress"]["drafted_lexemes"], 2)
+            self.assertEqual(overview["progress"]["split_lemmas"], 1)
+            self.assertEqual(overview["progress"]["not_high_confidence_count"], 1)
+
+            entries = json.loads((site_data_dir / "entries.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(entries), 2)
+            self.assertNotIn("benchmark_ref", entries[0])
+            self.assertNotIn("verification", entries[0])
+            self.assertEqual(len(entries[0]["siblings"]), 2)
+            self.assertIn("【יוֹנָה】", entries[0]["verses"]["JON 1:1"])
+
+            all_lemmas = json.loads((site_data_dir / "all_lemmas.json").read_text(encoding="utf-8"))
+            jonah_all = [x for x in all_lemmas if x["id"] == jonah_id][0]
+            self.assertEqual(jonah_all["lexeme_ids"], [f"{jonah_id}.1", f"{jonah_id}.2"])
+            # Queued mixed Hebrew/Aramaic sample renders cleanly without artificial spaces
+            yegar = [x for x in all_lemmas if x["lemma"] == "יְגַר"][0]
+            self.assertEqual(yegar["samples"][0]["text"], "לָבָן 【יְגַר】 אֲמַר")
 
 
 if __name__ == "__main__":

@@ -243,9 +243,100 @@ th { font-size: 0.78rem; text-transform: uppercase; color: var(--muted); letter-
 
 .filter-row {
   display: grid;
-  grid-template-columns: 2.2fr repeat(5, minmax(120px, 1fr));
+  grid-template-columns: 2.2fr repeat(4, minmax(120px, 1fr));
   gap: 0.55rem;
 }
+
+.callout-note {
+  margin: 0.75rem 0 0;
+  font-size: 0.82rem;
+}
+
+.steps-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 0.85rem;
+  margin-top: 0.75rem;
+}
+
+.step-card {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0.95rem 1rem;
+  background: var(--surface-alt);
+}
+
+.step-card h4 { margin: 0.35rem 0; font-size: 0.98rem; }
+.step-card p { margin: 0; font-size: 0.86rem; color: var(--muted); }
+.step-done { background: #f3faf5; border-color: #bbf7d0; }
+.step-next { background: #eff6ff; border-color: #bfdbfe; }
+.step-planned { background: var(--surface-alt); border-color: var(--border); }
+
+.step-badge {
+  display: inline-block;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--accent);
+}
+.step-done .step-badge { color: var(--good); }
+.step-planned .step-badge { color: var(--muted); }
+
+.qa-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  margin-top: 0.65rem;
+}
+
+.qa-item {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.65rem 0.9rem;
+  background: #faf9f5;
+}
+
+.qa-item summary {
+  font-weight: 600;
+  cursor: pointer;
+  color: var(--ink);
+}
+
+.qa-item p {
+  margin: 0.5rem 0 0;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+
+.sibling-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin-top: 0.85rem;
+  padding: 0.65rem 0.85rem;
+  background: var(--accent-soft);
+  border: 1px solid #bfdbfe;
+  border-radius: 8px;
+}
+
+.sibling-btn {
+  background: #fff;
+  border: 1px solid #93c5fd;
+  border-radius: 6px;
+  padding: 0.22rem 0.55rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  color: var(--ink);
+}
+.sibling-btn.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.sibling-btn.active .muted { color: #dbeafe; }
 
 #tab-corpus .filter-row {
   grid-template-columns: 2.5fr repeat(3, minmax(140px, 1fr));
