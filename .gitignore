@@ -9,6 +9,10 @@ lexicon.db-wal
 # Transient batch/inbox files
 batches/current_batch.md
 inbox/response.json
+inbox/archive/
+
+# Phase backups
+backups/
 
 # Python / OS artifacts
 __pycache__/
